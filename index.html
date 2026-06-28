@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Galaxy Voyager</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    /* Fill the full viewport — no scrollbars, no white bars */
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #000000;
+      font-family: Arial, sans-serif;
+    }
+
+    /* Full-viewport centring wrapper */
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /*
+     * Canvas stays at native 800x600.
+     * JS sets  transform: scale(N)  to fill the viewport
+     * while preserving the 4:3 aspect ratio.
+     */
+    #gameCanvas {
+      display: block;
+      background: #000000;
+      cursor: default;
+      transform-origin: center center;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+  </div>
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx    = canvas.getContext('2d');
+    // Use high-quality downscaling for all image draws
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    // ── Responsive scaling ────────────────────────────────────────────────
+    // Keep the 800×600 logic untouched; scale the canvas element via CSS
+    // transform so it fills the viewport while preserving the 4:3 ratio.
+    const NATIVE_W = 800, NATIVE_H = 600;
+
+    function resizeCanvas() {
+      const scaleX = window.innerWidth  / NATIVE_W;
+      const scaleY = window.innerHeight / NATIVE_H;
+      // Use the smaller scale so the whole canvas fits (letterbox/pillarbox)
+      const scale  = Math.min(scaleX, scaleY);
+      canvas.style.transform = `scale(${scale})`;
+    }
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    // ── Game scenes: 'menu' | 'settings' | 'playing' | 'gameover' ─────────
+    let scene = 'menu';
+
+    // ── Stars (shared across all scenes, animated) ─────────────────────────
+    const stars = Array.from({ length: 120 }, () => ({
+      x:     Math.random() * canvas.width,
+      y:     Math.random() * canvas.height,
+      r:     Math.random() * 1.5,
+      speed: 0.2 + Math.random() * 0.5   // parallax scrolling speed
+    }));
+
+    function updateStars() {
+      for (const s of stars) {
+        s.y += s.speed;
+        if (s.y > canvas.height) { s.y = 0; s.x = Math.random() * canvas.width; }
+      }
+    }
+
+    function drawStars() {
+      ctx.fillStyle = '#ffffff';
+      for (const s of stars) {
+        ctx.globalAlpha = 0.6 + s.r * 0.3;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // ── Menu buttons definition ────────────────────────────────────────────
+    const MENU_BUTTONS = [
+      { label: 'START GAME', action: 'start'    },
+      { label: 'SETTINGS',   action: 'settings' },
+      { label: 'EXIT',       action: 'exit'      }
+    ];
+    const BTN_W = 260, BTN_H = 54, BTN_GAP = 22;
+    const BTN_X = canvas.width / 2 - BTN_W / 2;
+    const BTN_START_Y = 280;
+    let hoveredBtn = -1;   // index of currently hovered button
+
+    // Build button rects for hit-testing
+    function btnRect(i) {
+      return { x: BTN_X, y: BTN_START_Y + i * (BTN_H + BTN_GAP), w: BTN_W, h: BTN_H };
+    }
+
+    // Settings toggle states (placeholder)
+    const settings = { musicOn: true, sfxOn: true };
+
+    // ── Nebula gradient (drawn once behind stars on menu) ──────────────────
+    function drawNebula() {
+      const g = ctx.createRadialGradient(400, 300, 60, 400, 300, 420);
+      g.addColorStop(0,   'rgba(60,0,120,0.35)');
+      g.addColorStop(0.5, 'rgba(0,20,80,0.18)');
+      g.addColorStop(1,   'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    // ── Draw main menu ─────────────────────────────────────────────────────
+    function drawMenu() {
+      // Background
+      ctx.fillStyle = '#000010';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawNebula();
+      drawStars();
+
+      const cx = canvas.width / 2;
+
+      // Title  "GALAXY VOYAGER"
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Outer glow
+      ctx.shadowColor  = '#4488ff';
+      ctx.shadowBlur   = 32;
+      ctx.fillStyle    = '#aaddff';
+      ctx.font         = 'bold 62px Arial';
+      ctx.fillText('GALAXY VOYAGER', cx, 120);
+
+      // Subtitle
+      ctx.shadowBlur   = 0;
+      ctx.fillStyle    = '#6699cc';
+      ctx.font         = '18px Arial';
+      ctx.fillText('A SPACE SHOOTER ADVENTURE', cx, 165);
+
+      // Decorative line
+      ctx.strokeStyle = '#334466';
+      ctx.lineWidth   = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 200, 190); ctx.lineTo(cx + 200, 190);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Buttons
+      MENU_BUTTONS.forEach((btn, i) => {
+        const r       = btnRect(i);
+        const hovered = hoveredBtn === i;
+
+        // Button background
+        ctx.fillStyle = hovered ? 'rgba(80,160,255,0.25)' : 'rgba(10,20,50,0.85)';
+        ctx.strokeStyle = hovered ? '#88ccff' : '#224488';
+        ctx.lineWidth   = hovered ? 2 : 1;
+        ctx.beginPath();
+        ctx.roundRect(r.x, r.y, r.w, r.h, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Button glow on hover
+        if (hovered) {
+          ctx.shadowColor = '#4499ff';
+          ctx.shadowBlur  = 18;
+          ctx.beginPath();
+          ctx.roundRect(r.x, r.y, r.w, r.h, 8);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+
+        // Button label
+        ctx.fillStyle    = hovered ? '#ffffff' : '#99bbdd';
+        ctx.font         = `bold ${hovered ? 22 : 20}px Arial`;
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(btn.label, r.x + r.w / 2, r.y + r.h / 2);
+      });
+
+      // Footer hint
+      ctx.fillStyle    = '#334455';
+      ctx.font         = '13px Arial';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('Use mouse to navigate', cx, canvas.height - 14);
+    }
+
+    // ── Draw settings submenu ──────────────────────────────────────────────
+    function drawSettings() {
+      ctx.fillStyle = '#000010';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawNebula();
+      drawStars();
+
+      const cx = canvas.width / 2;
+
+      ctx.shadowColor  = '#aa44ff';
+      ctx.shadowBlur   = 24;
+      ctx.fillStyle    = '#cc99ff';
+      ctx.font         = 'bold 44px Arial';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SETTINGS', cx, 110);
+      ctx.shadowBlur = 0;
+
+      // Panel background
+      ctx.fillStyle   = 'rgba(10,15,40,0.9)';
+      ctx.strokeStyle = '#334488';
+      ctx.lineWidth   = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - 220, 165, 440, 220, 12);
+      ctx.fill(); ctx.stroke();
+
+      // Music toggle
+      ctx.textAlign    = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle    = '#aabbdd';
+      ctx.font         = '20px Arial';
+      ctx.fillText('Music', cx - 180, 215);
+      drawToggle(cx + 80, 205, settings.musicOn);
+
+      // SFX toggle
+      ctx.fillText('Sound Effects', cx - 180, 275);
+      drawToggle(cx + 80, 265, settings.sfxOn);
+
+      // Back button
+      const backHovered = hoveredBtn === 10;
+      ctx.fillStyle   = backHovered ? 'rgba(80,160,255,0.25)' : 'rgba(10,20,50,0.85)';
+      ctx.strokeStyle = backHovered ? '#88ccff' : '#224488';
+      ctx.lineWidth   = backHovered ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - 100, 430, 200, 50, 8);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle    = backHovered ? '#ffffff' : '#99bbdd';
+      ctx.font         = 'bold 20px Arial';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('← BACK', cx, 455);
+    }
+
+    // Draw a simple on/off toggle pill
+    function drawToggle(x, y, on) {
+      const w = 64, h = 30;
+      ctx.fillStyle   = on ? '#2266cc' : '#223344';
+      ctx.strokeStyle = on ? '#4499ff' : '#334466';
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, h / 2);
+      ctx.fill(); ctx.stroke();
+      // Knob
+      const kx = on ? x + w - h / 2 - 3 : x + h / 2 + 3;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(kx, y + h / 2, h / 2 - 4, 0, Math.PI * 2);
+      ctx.fill();
+      // Label
+      ctx.fillStyle    = on ? '#88ccff' : '#556677';
+      ctx.font         = 'bold 13px Arial';
+      ctx.textAlign    = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(on ? 'ON' : 'OFF', x + w + 12, y + h / 2);
+    }
+
+    // ── Mouse interaction ──────────────────────────────────────────────────
+    // Helper: convert a mouse event to canvas-local coordinates accounting for scale
+    function canvasXY(e) {
+      const rect  = canvas.getBoundingClientRect();
+      const scaleX = NATIVE_W / rect.width;
+      const scaleY = NATIVE_H / rect.height;
+      return {
+        mx: (e.clientX - rect.left) * scaleX,
+        my: (e.clientY - rect.top)  * scaleY
+      };
+    }
+
+    canvas.addEventListener('mousemove', e => {
+      const { mx, my } = canvasXY(e);
+      hoveredBtn   = -1;
+      goHoveredBtn = -1;
+      canvas.style.cursor = 'default';
+
+      if (scene === 'menu') {
+        MENU_BUTTONS.forEach((_, i) => {
+          const r = btnRect(i);
+          if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+            hoveredBtn = i; canvas.style.cursor = 'pointer';
+          }
+        });
+      } else if (scene === 'settings') {
+        const cx = canvas.width / 2;
+        if (mx >= cx - 100 && mx <= cx + 100 && my >= 430 && my <= 480) {
+          hoveredBtn = 10; canvas.style.cursor = 'pointer';
+        }
+        if (mx >= cx + 80 && mx <= cx + 144) {
+          if (my >= 205 && my <= 235) { hoveredBtn = 11; canvas.style.cursor = 'pointer'; }
+          if (my >= 265 && my <= 295) { hoveredBtn = 12; canvas.style.cursor = 'pointer'; }
+        }
+      } else if (scene === 'gameover') {
+        GO_BUTTONS.forEach((_, i) => {
+          const r = goBtnRect(i);
+          if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+            goHoveredBtn = i; canvas.style.cursor = 'pointer';
+          }
+        });
+      }
+    });
+
+    canvas.addEventListener('click', e => {
+      const { mx, my } = canvasXY(e);
+      tryStartMenuBGM();
+
+      if (scene === 'menu') {
+        MENU_BUTTONS.forEach((btn, i) => {
+          const r = btnRect(i);
+          if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+            if (btn.action === 'start') {
+              startGame();
+            } else if (btn.action === 'settings') {
+              scene = 'settings';
+            } else if (btn.action === 'exit') {
+              window.close();
+              ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(0,0,canvas.width,canvas.height);
+              ctx.fillStyle='#aaaaaa'; ctx.font='24px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+              ctx.fillText('You can now close this tab.', canvas.width/2, canvas.height/2);
+            }
+          }
+        });
+      } else if (scene === 'settings') {
+        const cx = canvas.width / 2;
+        if (mx >= cx - 100 && mx <= cx + 100 && my >= 430 && my <= 480) scene = 'menu';
+        if (mx >= cx + 80 && mx <= cx + 144 && my >= 205 && my <= 235) {
+          settings.musicOn = !settings.musicOn;
+          if (settings.musicOn) startBGM('menu'); else stopBGM();
+        }
+        if (mx >= cx + 80 && mx <= cx + 144 && my >= 265 && my <= 295) {
+          settings.sfxOn = !settings.sfxOn;
+        }
+      } else if (scene === 'gameover') {
+        GO_BUTTONS.forEach((btn, i) => {
+          const r = goBtnRect(i);
+          if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+            if (btn.action === 'retry') {
+              resetGame();
+            } else if (btn.action === 'menu') {
+              scene = 'menu';
+              stopBGM();
+              startBGM('menu');
+            } else if (btn.action === 'exit') {
+              window.close();
+              ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(0,0,canvas.width,canvas.height);
+              ctx.fillStyle='#aaaaaa'; ctx.font='24px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+              ctx.fillText('You can now close this tab.', canvas.width/2, canvas.height/2);
+            }
+          }
+        });
+      }
+    });
+
+    // ── Player ────────────────────────────────────────────────────────────
+    const ship = {
+      x: canvas.width / 2, y: canvas.height - 70,
+      width: 140, height: 80, speed: 9
+    };
+    const shipImg = new Image();
+    shipImg.src = 'spaceship.png';
+
+    const enemyImg = new Image();
+    enemyImg.src = 'enemyship.png';
+
+    const bossImg = new Image();
+    bossImg.src = 'bossship.png';
+
+    // ── Keyboard ──────────────────────────────────────────────────────────
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      keys[e.key] = true;
+      if ((e.key === 'r' || e.key === 'R') && scene === 'gameover') resetGame();
+      // Resume audio context on first keypress (browser autoplay policy)
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().then(() => {
+          if (scene === 'menu' || scene === 'settings') startBGM('menu');
+          else if (scene === 'playing') startBGM('battle');
+        });
+      }
+    });
+    window.addEventListener('keyup', e => keys[e.key] = false);
+
+    // ── Bullets ───────────────────────────────────────────────────────────
+    const bullets = [];
+    const BULLET_SPEED = 8, SHOOT_COOLDOWN = 250;
+    let lastShotTime = 0;
+
+    // ── Enemies ───────────────────────────────────────────────────────────
+    const enemies = [];
+    const ENEMY_SIZE = 55, ENEMY_SPEED = 2.5, SPAWN_INTERVAL = 1200;
+    let lastSpawnTime = 0;
+
+    // ── Boss ──────────────────────────────────────────────────────────────
+    const BOSS_SIZE = 110, BOSS_SPEED = 1.2, BOSS_MAX_HP = 5, BOSS_POINTS = 50;
+    const BOSS_SPAWN_INTERVAL = 30000;
+    let boss = null, lastBossSpawnTime = -1;
+
+    // ── Score & Level ─────────────────────────────────────────────────────
+    let score = 0, level = 1;
+    function getLevel(s)     { return Math.min(10, Math.floor(s / 100) + 1); }
+    function enemySpeed()    { return ENEMY_SPEED    + (level - 1) * 0.4; }
+    function spawnInterval() { return Math.max(400,   SPAWN_INTERVAL - (level - 1) * 90); }
+
+    // ── Lives ─────────────────────────────────────────────────────────────
+    const MAX_LIVES = 3;
+    let lives = MAX_LIVES;
+    let gameOver = false;
+
+    // ── Health drops ──────────────────────────────────────────────────────
+    const healthDrops         = [];
+    const HEALTH_SIZE         = 55;      // same as ENEMY_SIZE so it looks proportional
+    const HEALTH_DROP_SPEED   = 1.4;     // drifts down slowly — easier to catch
+    const HEALTH_SPAWN_INTERVAL = 15000; // exactly one drop every 15 seconds
+    let   lastHealthSpawnTime   = -1;    // initialised on first frame like boss timer
+
+    // ── Particles ─────────────────────────────────────────────────────────
+    const particles = [];
+    const PARTICLE_COLOURS = ['#ff6600','#ff3300','#ff9900','#ffcc00','#ff2222'];
+    function spawnParticles(x, y) {
+      for (let i = 0; i < 18; i++) {
+        const angle = (Math.PI * 2 / 18) * i + (Math.random() - 0.5) * 0.4;
+        const spd   = 1.5 + Math.random() * 3;
+        particles.push({ x, y,
+          vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd,
+          radius: 2 + Math.random() * 2.5, alpha: 1,
+          decay: 0.025 + Math.random() * 0.02,
+          colour: PARTICLE_COLOURS[Math.floor(Math.random() * PARTICLE_COLOURS.length)]
+        });
+      }
+    }
+
+    // ── Audio ─────────────────────────────────────────────────────────────
+    const audioCtx   = new (window.AudioContext || window.webkitAudioContext)();
+    const masterGain = audioCtx.createGain();
+    masterGain.gain.value = 1.0;
+    masterGain.connect(audioCtx.destination);
+
+    // ── SFX: Sci-fi laser shoot ────────────────────────────────────────────
+    // Fully polyphonic — each call creates its own isolated node graph so
+    // rapid-fire shots stack cleanly without cutting each other off.
+    function playShootSound() {
+      if (!settings.sfxOn) return;
+      const t   = audioCtx.currentTime;
+
+      // Shared output gain for this shot instance
+      const out = audioCtx.createGain();
+      out.gain.setValueAtTime(0.22, t);
+      out.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      out.connect(masterGain);
+
+      // Layer 1 — sharp square wave sweep: the bright "pew" attack
+      const osc1 = audioCtx.createOscillator();
+      osc1.type = 'square';
+      osc1.frequency.setValueAtTime(1800, t);
+      osc1.frequency.exponentialRampToValueAtTime(400, t + 0.12);
+      const g1 = audioCtx.createGain();
+      g1.gain.setValueAtTime(0.6, t);
+      g1.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      osc1.connect(g1); g1.connect(out);
+      osc1.start(t); osc1.stop(t + 0.13);
+
+      // Layer 2 — sawtooth an octave lower for body and warmth
+      const osc2 = audioCtx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(900, t);
+      osc2.frequency.exponentialRampToValueAtTime(180, t + 0.14);
+      const g2 = audioCtx.createGain();
+      g2.gain.setValueAtTime(0.35, t);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc2.connect(g2); g2.connect(out);
+      osc2.start(t); osc2.stop(t + 0.15);
+
+      // Layer 3 — white-noise crackle at the tip of the shot (plasma feel)
+      const cDur  = 0.045;
+      const cbuf  = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * cDur), audioCtx.sampleRate);
+      const cdata = cbuf.getChannelData(0);
+      for (let i = 0; i < cdata.length; i++)
+        cdata[i] = (Math.random() * 2 - 1) * (1 - i / cdata.length);
+      const csrc = audioCtx.createBufferSource(); csrc.buffer = cbuf;
+      const chpf = audioCtx.createBiquadFilter(); chpf.type = 'highpass'; chpf.frequency.value = 5000;
+      const cg   = audioCtx.createGain(); cg.gain.setValueAtTime(0.28, t);
+      csrc.connect(chpf); chpf.connect(cg); cg.connect(out);
+      csrc.start(t);
+    }
+
+    // ── SFX: Bullet-enemy collision explosion ─────────────────────────────
+    // Four-layer boom — fires at the exact collision frame, fully polyphonic.
+    function playHitSound() {
+      if (!settings.sfxOn) return;
+      const t   = audioCtx.currentTime;
+
+      // Shared output for this explosion instance
+      const out = audioCtx.createGain();
+      out.gain.setValueAtTime(1.0, t);
+      out.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      out.connect(masterGain);
+
+      // Layer 1 — deep sine kick (the "thud" of impact)
+      const kick = audioCtx.createOscillator();
+      kick.type = 'sine';
+      kick.frequency.setValueAtTime(200, t);
+      kick.frequency.exponentialRampToValueAtTime(30, t + 0.25);
+      const kg = audioCtx.createGain();
+      kg.gain.setValueAtTime(1.2, t);
+      kg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      kick.connect(kg); kg.connect(out);
+      kick.start(t); kick.stop(t + 0.3);
+
+      // Layer 2 — bandpass noise burst (metallic crunch / debris)
+      const nDur  = 0.45;
+      const nbuf  = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * nDur), audioCtx.sampleRate);
+      const ndata = nbuf.getChannelData(0);
+      for (let i = 0; i < ndata.length; i++) ndata[i] = Math.random() * 2 - 1;
+      const nsrc = audioCtx.createBufferSource(); nsrc.buffer = nbuf;
+      const nbp  = audioCtx.createBiquadFilter();
+      nbp.type = 'bandpass'; nbp.frequency.value = 800; nbp.Q.value = 1.2;
+      const ng = audioCtx.createGain();
+      ng.gain.setValueAtTime(0.9, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + nDur);
+      nsrc.connect(nbp); nbp.connect(ng); ng.connect(out);
+      nsrc.start(t);
+
+      // Layer 3 — highpass fizz (shrapnel scatter / sizzle)
+      const fDur  = 0.3;
+      const fbuf  = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * fDur), audioCtx.sampleRate);
+      const fdata = fbuf.getChannelData(0);
+      for (let i = 0; i < fdata.length; i++)
+        fdata[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / fdata.length, 1.5);
+      const fsrc = audioCtx.createBufferSource(); fsrc.buffer = fbuf;
+      const fhpf = audioCtx.createBiquadFilter(); fhpf.type = 'highpass'; fhpf.frequency.value = 4000;
+      const fg   = audioCtx.createGain();
+      fg.gain.setValueAtTime(0.55, t);
+      fg.gain.exponentialRampToValueAtTime(0.001, t + fDur);
+      fsrc.connect(fhpf); fhpf.connect(fg); fg.connect(out);
+      fsrc.start(t);
+
+      // Layer 4 — sawtooth pitch-drop scream (sci-fi ship destruction feel)
+      const scream = audioCtx.createOscillator();
+      scream.type = 'sawtooth';
+      scream.frequency.setValueAtTime(600, t);
+      scream.frequency.exponentialRampToValueAtTime(55, t + 0.22);
+      const sg = audioCtx.createGain();
+      sg.gain.setValueAtTime(0.4, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      scream.connect(sg); sg.connect(out);
+      scream.start(t); scream.stop(t + 0.23);
+    }
+
+    // ── BGM system: two separate tracks ───────────────────────────────────
+    // Track IDs: 'menu' = synthwave/darksynth  |  'battle' = fast arcade
+    let bgmPlaying   = false;
+    let bgmTimeout   = null;
+    let bgmTrack     = null;   // 'menu' or 'battle'
+    let bgmStep      = 0;
+    let bgmStartTime = 0;
+
+    // Shared BGM output gain (used for fade-out)
+    const bgmGain = audioCtx.createGain();
+    bgmGain.gain.value = 0.0;   // starts silent; fades in on play
+    bgmGain.connect(masterGain);
+
+    // ── MENU BGM: Synthwave / Darksynth ────────────────────────────────────
+    // 110 BPM, minor key (A minor), lush pads + arpeggiated lead + punchy kick
+    const MENU_TEMPO     = 110;
+    const MENU_STEP      = 60 / MENU_TEMPO;
+
+    // Bass line: A2-A2-E2-A2-G2-A2-C3-E2  (all in Hz, darksynth style)
+    const MENU_BASS = [110, 110, 82.4, 110, 98, 110, 130.8, 82.4];
+
+    // Arpeggio lead over Am chord (A3-C4-E4-A4-E4-C4 cycling)
+    const MENU_ARP  = [220, 261.6, 329.6, 440, 329.6, 261.6, 220, 329.6];
+
+    // Pad chord notes (Am: A2+C3+E3+G3)
+    const MENU_PAD  = [110, 130.8, 164.8, 196];
+
+    function scheduleMenuStep() {
+      if (!bgmPlaying || bgmTrack !== 'menu') return;
+      const t    = bgmStartTime + bgmStep * MENU_STEP;
+      const step = bgmStep % 8;
+
+      // ── Kick drum on every beat (steps 0,2,4,6) ────────────────────────
+      if (step % 2 === 0) {
+        const kick = audioCtx.createOscillator(), ke = audioCtx.createGain();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(180, t);
+        kick.frequency.exponentialRampToValueAtTime(35, t + 0.18);
+        ke.gain.setValueAtTime(1.4, t);
+        ke.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+        kick.connect(ke); ke.connect(bgmGain); kick.start(t); kick.stop(t + 0.22);
+      }
+
+      // ── Snare on beats 2 and 6 ────────────────────────────────────────
+      if (step === 2 || step === 6) {
+        const sbuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.12, audioCtx.sampleRate);
+        const sd   = sbuf.getChannelData(0);
+        for (let i = 0; i < sd.length; i++) sd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sd.length, 2);
+        const snare = audioCtx.createBufferSource(); snare.buffer = sbuf;
+        const sbpf  = audioCtx.createBiquadFilter(); sbpf.type = 'bandpass'; sbpf.frequency.value = 2000; sbpf.Q.value = 0.7;
+        const sg    = audioCtx.createGain(); sg.gain.setValueAtTime(0.9, t); sg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+        snare.connect(sbpf); sbpf.connect(sg); sg.connect(bgmGain); snare.start(t);
+      }
+
+      // ── Hi-hats every step, open on off-beats ─────────────────────────
+      const hbuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.05, audioCtx.sampleRate);
+      const hd   = hbuf.getChannelData(0); for (let i = 0; i < hd.length; i++) hd[i] = Math.random() * 2 - 1;
+      const hat  = audioCtx.createBufferSource(); hat.buffer = hbuf;
+      const hpf  = audioCtx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 9000;
+      const hg   = audioCtx.createGain(); hg.gain.setValueAtTime(step % 2 === 0 ? 0.12 : 0.06, t);
+      hat.connect(hpf); hpf.connect(hg); hg.connect(bgmGain); hat.start(t);
+
+      // ── Sawtooth bass with low-pass filter for that dark synth rumble ──
+      const bass = audioCtx.createOscillator(), blp = audioCtx.createBiquadFilter(), bg2 = audioCtx.createGain();
+      bass.type = 'sawtooth'; bass.frequency.value = MENU_BASS[step];
+      blp.type = 'lowpass'; blp.frequency.setValueAtTime(600, t); blp.frequency.exponentialRampToValueAtTime(200, t + MENU_STEP * 0.8);
+      bg2.gain.setValueAtTime(0.9, t); bg2.gain.exponentialRampToValueAtTime(0.001, t + MENU_STEP * 0.75);
+      bass.connect(blp); blp.connect(bg2); bg2.connect(bgmGain); bass.start(t); bass.stop(t + MENU_STEP);
+
+      // ── Square-wave arpeggio lead with slight detune for warmth ───────
+      const arp  = audioCtx.createOscillator(), arp2 = audioCtx.createOscillator();
+      const ag   = audioCtx.createGain();
+      arp.type   = 'square'; arp.frequency.value  = MENU_ARP[step];
+      arp2.type  = 'square'; arp2.frequency.value = MENU_ARP[step] * 1.005; // slight detune
+      ag.gain.setValueAtTime(0.12, t); ag.gain.exponentialRampToValueAtTime(0.001, t + MENU_STEP * 0.6);
+      arp.connect(ag); arp2.connect(ag); ag.connect(bgmGain);
+      arp.start(t); arp2.start(t); arp.stop(t + MENU_STEP * 0.6); arp2.stop(t + MENU_STEP * 0.6);
+
+      // ── Lush pad chord on step 0 and 4 (full bar) ─────────────────────
+      if (step === 0 || step === 4) {
+        MENU_PAD.forEach((freq, pi) => {
+          const pad  = audioCtx.createOscillator(), pg = audioCtx.createGain();
+          pad.type   = pi % 2 === 0 ? 'sawtooth' : 'triangle';
+          pad.frequency.value = freq;
+          pg.gain.setValueAtTime(0.0, t);
+          pg.gain.linearRampToValueAtTime(0.07, t + 0.3);           // slow attack
+          pg.gain.setValueAtTime(0.07, t + MENU_STEP * 3.5);
+          pg.gain.linearRampToValueAtTime(0.0, t + MENU_STEP * 4);  // slow release
+          pad.connect(pg); pg.connect(bgmGain);
+          pad.start(t); pad.stop(t + MENU_STEP * 4);
+        });
+      }
+
+      bgmStep++;
+      bgmTimeout = setTimeout(scheduleMenuStep, Math.max(0, (t - audioCtx.currentTime - 0.02) * 1000));
+    }
+
+    // ── BATTLE BGM: fast arcade (existing track) ───────────────────────────
+    const BATTLE_TEMPO = 160, BATTLE_STEP = 60 / BATTLE_TEMPO;
+    const bassLine     = [55,55,82.4,55,73.4,55,82.4,98];
+    const chordSteps   = new Set([0,4]), chordNotes = [[110,165],[146.8,220]];
+
+    function scheduleBattleStep() {
+      if (!bgmPlaying || bgmTrack !== 'battle') return;
+      const t = bgmStartTime + bgmStep * BATTLE_STEP, step = bgmStep % 8;
+      const bo = audioCtx.createOscillator(), be = audioCtx.createGain();
+      bo.type = 'sawtooth'; bo.frequency.setValueAtTime(bassLine[step], t);
+      be.gain.setValueAtTime(0.8, t); be.gain.exponentialRampToValueAtTime(0.001, t + BATTLE_STEP * 0.7);
+      bo.connect(be); be.connect(bgmGain); bo.start(t); bo.stop(t + BATTLE_STEP);
+      if (chordSteps.has(step)) {
+        chordNotes[step===0?0:1].forEach(freq => {
+          const co = audioCtx.createOscillator(), ce = audioCtx.createGain();
+          co.type = 'square'; co.frequency.value = freq;
+          ce.gain.setValueAtTime(0.25, t); ce.gain.exponentialRampToValueAtTime(0.001, t + BATTLE_STEP * 1.8);
+          co.connect(ce); ce.connect(bgmGain); co.start(t); co.stop(t + BATTLE_STEP * 1.9);
+        });
+        const kick = audioCtx.createOscillator(), ke = audioCtx.createGain();
+        kick.type = 'sine'; kick.frequency.setValueAtTime(150,t); kick.frequency.exponentialRampToValueAtTime(40,t+0.15);
+        ke.gain.setValueAtTime(1.2,t); ke.gain.exponentialRampToValueAtTime(0.001,t+0.25);
+        kick.connect(ke); ke.connect(bgmGain); kick.start(t); kick.stop(t+0.25);
+      }
+      const hbuf = audioCtx.createBuffer(1,audioCtx.sampleRate*0.04,audioCtx.sampleRate);
+      const hd   = hbuf.getChannelData(0); for(let i=0;i<hd.length;i++) hd[i]=Math.random()*2-1;
+      const hat  = audioCtx.createBufferSource(); hat.buffer = hbuf;
+      const hpf  = audioCtx.createBiquadFilter(); hpf.type='highpass'; hpf.frequency.value=8000;
+      const hg   = audioCtx.createGain(); hg.gain.setValueAtTime(step%2===0?0.18:0.08,t);
+      hat.connect(hpf); hpf.connect(hg); hg.connect(bgmGain); hat.start(t);
+      bgmStep++;
+      bgmTimeout = setTimeout(scheduleBattleStep, Math.max(0,(t-audioCtx.currentTime-0.02)*1000));
+    }
+
+    // ── BGM control API ────────────────────────────────────────────────────
+    function startBGM(track) {
+      // track = 'menu' | 'battle'
+      if (!settings.musicOn) return;
+      stopBGM();
+      bgmTrack     = track || 'battle';
+      bgmPlaying   = true;
+      bgmStep      = 0;
+      bgmStartTime = audioCtx.currentTime + 0.1;
+      // Fade in
+      bgmGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      bgmGain.gain.setValueAtTime(0, audioCtx.currentTime);
+      bgmGain.gain.linearRampToValueAtTime(0.22, audioCtx.currentTime + 1.2);
+      if (bgmTrack === 'menu') scheduleMenuStep(); else scheduleBattleStep();
+    }
+
+    // Fade out then stop — callback fires when fade is done
+    function fadeBGM(cb) {
+      if (!bgmPlaying) { if (cb) cb(); return; }
+      const t = audioCtx.currentTime;
+      bgmGain.gain.cancelScheduledValues(t);
+      bgmGain.gain.setValueAtTime(bgmGain.gain.value, t);
+      bgmGain.gain.linearRampToValueAtTime(0.0, t + 0.8);
+      setTimeout(() => { stopBGM(); if (cb) cb(); }, 850);
+    }
+
+    function stopBGM() {
+      bgmPlaying = false;
+      if (bgmTimeout) clearTimeout(bgmTimeout);
+      bgmGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      bgmGain.gain.setValueAtTime(0, audioCtx.currentTime);
+    }
+
+    // ── Defeat jingle (plays once when game over triggers) ────────────────
+    let defeatPlayed = false;
+    function playDefeatJingle() {
+      if (defeatPlayed) return;
+      defeatPlayed = true;
+      const t = audioCtx.currentTime + 0.1;
+
+      // Descending minor chord stabs — somber, spacey feel
+      const notes = [
+        { freq: 440, start: 0.0,  dur: 0.55 },   // A4
+        { freq: 349, start: 0.5,  dur: 0.55 },   // F4
+        { freq: 294, start: 1.0,  dur: 0.55 },   // D4
+        { freq: 220, start: 1.5,  dur: 1.20 },   // A3 — long hold
+      ];
+
+      notes.forEach(({ freq, start, dur }) => {
+        // Sawtooth + detune for width
+        [1, 1.007].forEach(detune => {
+          const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.value = freq * detune;
+          g.gain.setValueAtTime(0, t + start);
+          g.gain.linearRampToValueAtTime(0.18, t + start + 0.08);
+          g.gain.setValueAtTime(0.18, t + start + dur - 0.12);
+          g.gain.linearRampToValueAtTime(0, t + start + dur);
+          osc.connect(g); g.connect(masterGain);
+          osc.start(t + start); osc.stop(t + start + dur + 0.1);
+        });
+      });
+
+      // Low reverb-style noise swell underneath
+      const swellDur = 3.5;
+      const nbuf = audioCtx.createBuffer(1, audioCtx.sampleRate * swellDur, audioCtx.sampleRate);
+      const nd   = nbuf.getChannelData(0);
+      for (let i = 0; i < nd.length; i++) nd[i] = (Math.random() * 2 - 1) * 0.3;
+      const nsrc = audioCtx.createBufferSource(); nsrc.buffer = nbuf;
+      const nlp  = audioCtx.createBiquadFilter(); nlp.type = 'lowpass'; nlp.frequency.value = 300;
+      const ng   = audioCtx.createGain();
+      ng.gain.setValueAtTime(0, t);
+      ng.gain.linearRampToValueAtTime(0.12, t + 0.8);
+      ng.gain.linearRampToValueAtTime(0, t + swellDur);
+      nsrc.connect(nlp); nlp.connect(ng); ng.connect(masterGain);
+      nsrc.start(t);
+    }
+    function startGame() {
+      // Fade out menu BGM, then transition to gameplay and start battle BGM
+      fadeBGM(() => {
+        score = 0; level = 1; lives = MAX_LIVES; gameOver = false;
+        bullets.length = 0; enemies.length = 0; particles.length = 0;
+        healthDrops.length = 0;
+        boss = null; lastBossSpawnTime = -1; lastHealthSpawnTime = -1;
+        ship.x = canvas.width / 2; lastShotTime = 0; lastSpawnTime = 0;
+        scene = 'playing';
+        if (audioCtx.state === 'suspended') audioCtx.resume().then(() => startBGM('battle'));
+        else startBGM('battle');
+      });
+    }
+    function resetGame() {
+      stopBGM(); startGame();
+    }
+
+    // ── In-game draw helpers ───────────────────────────────────────────────
+    function drawShip() {
+      const { x, y, width, height } = ship;
+      ctx.drawImage(shipImg, x - width / 2, y - height / 2, width, height);
+    }
+
+    function drawBullets() {
+      ctx.fillStyle = '#ffe600';
+      for (const b of bullets) {
+        ctx.beginPath(); ctx.roundRect(b.x - 5, b.y - 10, 10, 16, 3); ctx.fill();
+      }
+    }
+
+    function drawEnemies() {
+      for (const e of enemies) {
+        // Draw enemyship.png centred on the enemy's collision box
+        ctx.drawImage(enemyImg, e.x, e.y, ENEMY_SIZE, ENEMY_SIZE);
+      }
+    }
+
+    function drawBoss() {
+      if (!boss) return;
+
+      // Draw bossship.png centred on the boss's collision box
+      ctx.drawImage(bossImg, boss.x, boss.y, BOSS_SIZE, BOSS_SIZE);
+
+      // Health bar (kept so the player knows how much HP is left)
+      const barY = boss.y - 14;
+      ctx.fillStyle = '#330033';
+      ctx.fillRect(boss.x, barY, BOSS_SIZE, 7);
+      ctx.fillStyle = '#dd44ff';
+      ctx.fillRect(boss.x, barY, BOSS_SIZE * (boss.hp / BOSS_MAX_HP), 7);
+      ctx.strokeStyle = '#aa00cc'; ctx.lineWidth = 1;
+      ctx.strokeRect(boss.x, barY, BOSS_SIZE, 7);
+
+      // "BOSS" label
+      ctx.fillStyle = '#dd44ff'; ctx.font = 'bold 11px Arial';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText('BOSS', boss.x + BOSS_SIZE / 2, barY - 2);
+    }
+
+    // ── SFX: healing pickup ────────────────────────────────────────────────
+    function playHealSound() {
+      if (!settings.sfxOn) return;
+      const t   = audioCtx.currentTime;
+      const out = audioCtx.createGain();
+      out.gain.setValueAtTime(0.25, t);
+      out.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      out.connect(masterGain);
+
+      // Rising two-note chime — warm and positive
+      [523.25, 783.99].forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const g   = audioCtx.createGain();
+        osc.type  = 'sine';
+        osc.frequency.value = freq;
+        const st  = t + i * 0.13;
+        g.gain.setValueAtTime(0, st);
+        g.gain.linearRampToValueAtTime(0.6, st + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, st + 0.45);
+        osc.connect(g); g.connect(out);
+        osc.start(st); osc.stop(st + 0.46);
+      });
+
+      // Soft sparkle layer (triangle wave shimmer)
+      const shimmer = audioCtx.createOscillator();
+      shimmer.type  = 'triangle';
+      shimmer.frequency.setValueAtTime(1047, t);
+      shimmer.frequency.exponentialRampToValueAtTime(1568, t + 0.3);
+      const sg = audioCtx.createGain();
+      sg.gain.setValueAtTime(0.15, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      shimmer.connect(sg); sg.connect(out);
+      shimmer.start(t); shimmer.stop(t + 0.36);
+    }
+
+    // ── Draw health drops ──────────────────────────────────────────────────
+    function drawHealthDrops() {
+      const now = performance.now();
+
+      for (const h of healthDrops) {
+        const cx = h.x + HEALTH_SIZE / 2;
+        const cy = h.y + HEALTH_SIZE / 2;
+        const r  = HEALTH_SIZE / 2;
+
+        ctx.save();
+
+        // ── Outer energy ring (slow pulse animation) ─────────────────────
+        const pulse = 0.75 + 0.25 * Math.sin(now * 0.004);  // 0.75–1.0 pulsing scale
+        const ringR = r * 1.15 * pulse;
+
+        ctx.shadowColor = '#00ffaa';
+        ctx.shadowBlur  = 22;
+        ctx.strokeStyle = 'rgba(0,255,140,0.55)';
+        ctx.lineWidth   = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Second thinner orbit ring, counter-rotated
+        ctx.strokeStyle = 'rgba(80,255,180,0.3)';
+        ctx.lineWidth   = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // ── Core: radial gradient sphere ──────────────────────────────────
+        ctx.shadowBlur = 18;
+        const grad = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.2, r * 0.05,
+                                               cx,            cy,            r * 0.9);
+        grad.addColorStop(0,   'rgba(200,255,230,0.95)');  // bright white-green core
+        grad.addColorStop(0.35,'rgba(0,255,120,0.88)');    // vivid green mid
+        grad.addColorStop(0.75,'rgba(0,180,80,0.75)');     // deeper green
+        grad.addColorStop(1,   'rgba(0,60,30,0.0)');       // fade to transparent edge
+
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle   = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // ── Heart symbol inside the orb ───────────────────────────────────
+        const hr = r * 0.42;   // heart radius relative to orb
+        ctx.shadowBlur  = 6;
+        ctx.shadowColor = '#ffffff';
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle   = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy + hr * 0.65);
+        ctx.bezierCurveTo(cx - hr * 1.1, cy + hr * 0.1,
+                          cx - hr * 1.1, cy - hr * 0.75,
+                          cx,            cy - hr * 0.15);
+        ctx.bezierCurveTo(cx + hr * 1.1, cy - hr * 0.75,
+                          cx + hr * 1.1, cy + hr * 0.1,
+                          cx,            cy + hr * 0.65);
+        ctx.closePath();
+        ctx.fill();
+
+        // ── "+" cross accent (medical / sci-fi feel) ─────────────────────
+        ctx.shadowBlur  = 0;
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = '#aaffcc';
+        ctx.lineWidth   = 1;
+        // small cross in bottom-right of orb
+        const ax = cx + r * 0.48, ay = cy + r * 0.48, al = r * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(ax - al, ay); ctx.lineTo(ax + al, ay);
+        ctx.moveTo(ax, ay - al); ctx.lineTo(ax, ay + al);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
+    function drawParticles() {      for (const p of particles) {
+        ctx.save(); ctx.globalAlpha = p.alpha; ctx.fillStyle = p.colour;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+    }
+
+    function drawHUD() {
+      ctx.textBaseline = 'top';
+      ctx.font = 'bold 18px Arial'; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
+      ctx.fillText(`Score: ${score}`, 12, 12);
+      const lc = level >= 8 ? '#ff4444' : level >= 5 ? '#ffaa00' : '#44ff88';
+      ctx.fillStyle = lc; ctx.font = 'bold 16px Arial'; ctx.fillText(`Level: ${level}`, 12, 36);
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'right';
+      ctx.fillText(`Lives: ${'♥'.repeat(lives)}`, canvas.width - 12, 12);
+    }
+
+    // ── Game Over buttons (same structure as main menu) ───────────────────
+    const GO_BUTTONS = [
+      { label: 'TRY AGAIN',  action: 'retry' },
+      { label: 'MAIN MENU',  action: 'menu'  },
+      { label: 'EXIT',       action: 'exit'  }
+    ];
+    const GO_BTN_W = 260, GO_BTN_H = 54, GO_BTN_GAP = 22;
+    const GO_BTN_X     = canvas.width / 2 - GO_BTN_W / 2;
+    const GO_BTN_START = 350;
+    let   goHoveredBtn = -1;
+
+    function goBtnRect(i) {
+      return { x: GO_BTN_X, y: GO_BTN_START + i * (GO_BTN_H + GO_BTN_GAP), w: GO_BTN_W, h: GO_BTN_H };
+    }
+
+    function drawGameOver() {
+      // Same dark background + nebula + scrolling stars as menu
+      ctx.fillStyle = '#000010';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawNebula();
+      drawStars();
+
+      const cx = canvas.width / 2;
+
+      // ── "MISSION FAILED" title — red glow matching menu style ──────────
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor  = '#ff2222';
+      ctx.shadowBlur   = 36;
+      ctx.fillStyle    = '#ff4444';
+      ctx.font         = 'bold 62px Arial';
+      ctx.fillText('MISSION FAILED', cx, 100);
+      ctx.shadowBlur   = 0;
+
+      // Decorative line
+      ctx.strokeStyle = '#441111';
+      ctx.lineWidth   = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 220, 135); ctx.lineTo(cx + 220, 135);
+      ctx.stroke();
+
+      // ── Stats panel ───────────────────────────────────────────────────
+      ctx.fillStyle   = 'rgba(10,5,20,0.88)';
+      ctx.strokeStyle = '#331122';
+      ctx.lineWidth   = 1;
+      ctx.beginPath(); ctx.roundRect(cx - 180, 155, 360, 150, 10);
+      ctx.fill(); ctx.stroke();
+
+      // Final score
+      ctx.fillStyle    = '#aabbdd';
+      ctx.font         = '16px Arial';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FINAL SCORE', cx, 188);
+      ctx.fillStyle = '#ffffff';
+      ctx.font      = 'bold 40px Arial';
+      ctx.fillText(score, cx, 225);
+
+      // Level reached
+      ctx.fillStyle = '#ffaa00';
+      ctx.font      = 'bold 18px Arial';
+      ctx.fillText(`LEVEL REACHED: ${level}`, cx, 270);
+
+      // ── Buttons — same style as main menu ─────────────────────────────
+      GO_BUTTONS.forEach((btn, i) => {
+        const r       = goBtnRect(i);
+        const hovered = goHoveredBtn === i;
+
+        ctx.fillStyle   = hovered ? 'rgba(80,160,255,0.25)' : 'rgba(10,20,50,0.85)';
+        ctx.strokeStyle = hovered ? '#88ccff' : '#224488';
+        ctx.lineWidth   = hovered ? 2 : 1;
+        ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8);
+        ctx.fill(); ctx.stroke();
+
+        if (hovered) {
+          ctx.shadowColor = '#4499ff'; ctx.shadowBlur = 18;
+          ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+
+        ctx.fillStyle    = hovered ? '#ffffff' : '#99bbdd';
+        ctx.font         = `bold ${hovered ? 22 : 20}px Arial`;
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(btn.label, r.x + r.w / 2, r.y + r.h / 2);
+      });
+
+      // Footer
+      ctx.fillStyle    = '#334455';
+      ctx.font         = '13px Arial';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('Use mouse to navigate', cx, canvas.height - 14);
+    }
+
+    // ── Update (gameplay only) ────────────────────────────────────────────
+    function update(now) {
+      level = getLevel(score);
+      if (keys['ArrowLeft'])  ship.x -= ship.speed;
+      if (keys['ArrowRight']) ship.x += ship.speed;
+      ship.x = Math.max(ship.width / 2, Math.min(canvas.width - ship.width / 2, ship.x));
+
+      if (keys[' '] && now - lastShotTime >= SHOOT_COOLDOWN) {
+        const tipY = ship.y - ship.height / 2;
+        bullets.push({ x: ship.x,      y: tipY, vx: 0   });
+        bullets.push({ x: ship.x - 18, y: tipY, vx: -1.5});
+        bullets.push({ x: ship.x + 18, y: tipY, vx:  1.5});
+        lastShotTime = now; playShootSound();
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        bullets[i].y -= BULLET_SPEED; bullets[i].x += bullets[i].vx || 0;
+        if (bullets[i].y < 0) bullets.splice(i, 1);
+      }
+
+      if (now - lastSpawnTime >= spawnInterval()) {
+        enemies.push({ x: Math.random() * (canvas.width - ENEMY_SIZE), y: -ENEMY_SIZE });
+        lastSpawnTime = now;
+      }
+
+      // Spawn one health drop every 15 seconds (bullets pass right through)
+      if (lastHealthSpawnTime === -1) lastHealthSpawnTime = now;
+      if (now - lastHealthSpawnTime >= HEALTH_SPAWN_INTERVAL) {
+        healthDrops.push({
+          x: Math.random() * (canvas.width - HEALTH_SIZE),
+          y: -HEALTH_SIZE
+        });
+        lastHealthSpawnTime = now;
+      }
+
+      // Move health drops downward; remove if off-screen
+      for (let i = healthDrops.length - 1; i >= 0; i--) {
+        healthDrops[i].y += HEALTH_DROP_SPEED;
+        if (healthDrops[i].y > canvas.height) healthDrops.splice(i, 1);
+      }
+
+      // Player–heart collision: pickup heals +1 life (capped at MAX_LIVES)
+      // Bullets are NOT checked against hearts — they pass through freely.
+      const sx = ship.x - ship.width  / 2;
+      const sy = ship.y - ship.height / 2;
+      for (let i = healthDrops.length - 1; i >= 0; i--) {
+        const h = healthDrops[i];
+        const overlap = (
+          sx < h.x + HEALTH_SIZE &&
+          sx + ship.width  > h.x &&
+          sy < h.y + HEALTH_SIZE &&
+          sy + ship.height > h.y
+        );
+        if (overlap) {
+          healthDrops.splice(i, 1);
+          if (lives < MAX_LIVES) lives++;   // only heal if below cap
+          playHealSound();
+        }
+      }
+
+      if (lastBossSpawnTime === -1) lastBossSpawnTime = now;
+      if (!boss && now - lastBossSpawnTime >= BOSS_SPAWN_INTERVAL) {
+        boss = { x: Math.random() * (canvas.width - BOSS_SIZE), y: -BOSS_SIZE, hp: BOSS_MAX_HP };
+        lastBossSpawnTime = now;
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        enemies[i].y += enemySpeed();
+        if (enemies[i].y > canvas.height) {
+          enemies.splice(i, 1);
+          if (--lives <= 0) { lives = 0; scene = 'gameover'; stopBGM(); defeatPlayed = false; playDefeatJingle(); }
+        }
+      }
+
+      if (boss) {
+        boss.y += BOSS_SPEED;
+        if (boss.y > canvas.height) {
+          boss = null;
+          if (--lives <= 0) { lives = 0; scene = 'gameover'; stopBGM(); defeatPlayed = false; playDefeatJingle(); }
+        }
+      }
+
+      outer: for (let bi = bullets.length - 1; bi >= 0; bi--) {
+        const b = bullets[bi], bL = b.x-5, bR = b.x+5, bT = b.y-10, bB = b.y;
+        for (let ei = enemies.length - 1; ei >= 0; ei--) {
+          const e = enemies[ei];
+          if (bR>=e.x && bL<=e.x+ENEMY_SIZE && bB>=e.y && bT<=e.y+ENEMY_SIZE) {
+            bullets.splice(bi,1); enemies.splice(ei,1); score+=10;
+            spawnParticles(e.x+ENEMY_SIZE/2, e.y+ENEMY_SIZE/2); playHitSound(); continue outer;
+          }
+        }
+      }
+
+      if (boss) {
+        for (let bi = bullets.length - 1; bi >= 0; bi--) {
+          const b = bullets[bi], bL=b.x-5, bR=b.x+5, bT=b.y-10, bB=b.y;
+          if (bR>=boss.x && bL<=boss.x+BOSS_SIZE && bB>=boss.y && bT<=boss.y+BOSS_SIZE) {
+            bullets.splice(bi,1); boss.hp--; spawnParticles(b.x, b.y); playHitSound();
+            if (boss.hp<=0) {
+              spawnParticles(boss.x+BOSS_SIZE/2, boss.y+BOSS_SIZE/2);
+              spawnParticles(boss.x+BOSS_SIZE/2, boss.y+BOSS_SIZE/2);
+              score+=BOSS_POINTS; boss=null;
+            }
+            break;
+          }
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x+=p.vx; p.y+=p.vy; p.vx*=0.96; p.vy*=0.96; p.alpha-=p.decay;
+        if (p.alpha<=0) particles.splice(i,1);
+      }
+    }
+
+    // M key → back to menu from game over (keyboard shortcut kept for convenience)
+    window.addEventListener('keydown', e => {
+      if ((e.key==='m'||e.key==='M') && scene==='gameover') {
+        scene='menu'; stopBGM(); startBGM('menu');
+      }
+    });
+
+    // Auto-start menu BGM on first user interaction (mouse or key)
+    let audioStarted = false;
+    function tryStartMenuBGM() {
+      if (audioStarted) return;
+      audioStarted = true;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().then(() => { if (scene === 'menu' || scene === 'settings') startBGM('menu'); });
+      } else {
+        if (scene === 'menu' || scene === 'settings') startBGM('menu');
+      }
+    }
+    canvas.addEventListener('click',    tryStartMenuBGM);
+    window.addEventListener('keydown',  tryStartMenuBGM);
+
+    // ── Main game loop ────────────────────────────────────────────────────
+    function gameLoop(now) {
+      if (!now) now = performance.now();
+
+      // Always scroll stars regardless of scene
+      updateStars();
+
+      // Re-assert high-quality image smoothing every frame (some browsers reset it)
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      ctx.fillStyle = '#000010';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (scene === 'menu') {
+        drawMenu();
+
+      } else if (scene === 'settings') {
+        drawSettings();
+
+      } else if (scene === 'playing') {
+        // Draw gameplay
+        drawStars();
+        drawBullets();
+        drawEnemies();
+        drawBoss();
+        drawHealthDrops();  // drawn above enemies, below ship
+        drawParticles();
+        drawShip();
+        drawHUD();
+        update(now);
+
+      } else if (scene === 'gameover') {
+        // drawGameOver renders its own full background (stars + nebula + buttons)
+        drawGameOver();
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // Kick off the loop
+    requestAnimationFrame(gameLoop);
+
+  </script>
+</body>
+</html>
